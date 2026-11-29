@@ -546,6 +546,32 @@ def auto_refresh_panel(show_details=True):
     else:
         st.caption("Chưa có lượt quét nào được lưu.")
 
+    # Worker heartbeat lets the phone UI report background progress after reconnect.
+    try:
+        if get_storage_backend() == "SUPABASE":
+            worker = get_worker_status_snapshot()
+            if worker["online"]:
+                status_label = {
+                    "running": "đang quét",
+                    "idle": "đang chờ lệnh",
+                    "error": "gặp lỗi ở lượt gần nhất",
+                }.get(worker["status"], str(worker["status"]))
+                st.caption(
+                    f"Worker BOT 1: {status_label} · "
+                    f"heartbeat cách đây {int(worker['age_seconds'])} giây"
+                )
+                if worker["pending"]:
+                    st.info("Yêu cầu quét đã được ghi nhận; worker sẽ xử lý độc lập với phiên điện thoại.")
+                if worker.get("last_error"):
+                    st.warning("Lỗi worker gần nhất: " + str(worker["last_error"])[:500])
+            else:
+                st.warning(
+                    "Worker BOT 1 chưa online (không có heartbeat trong 75 giây). "
+                    "Nút quét sẽ chạy trong phiên Streamlit nếu bạn vẫn muốn quét ngay."
+                )
+    except Exception as exc:
+        st.caption("Chưa đọc được trạng thái worker: " + str(exc)[:200])
+
     if is_market_session():
         st.info("Chế độ quét thủ công: bot chỉ quét khi bạn nhấn nút QUÉT NGAY.")
     elif datetime.now(VN_TZ).time() >= dt_time(15, 35):
