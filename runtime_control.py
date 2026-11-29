@@ -85,3 +85,16 @@ def complete_manual_scan(requested_at):
         "last_error": None,
     }).eq("id", 1).execute()
     return True
+
+def fail_manual_scan(requested_at, error):
+    """Acknowledge a failed manual request so the worker does not retry forever."""
+    client = _client()
+    if client is None:
+        return False
+    client.table("runtime_control").update({
+        "manual_scan_completed_at": requested_at,
+        "updated_at": utc_now(),
+        "worker_status": "error",
+        "last_error": str(error)[:1000],
+    }).eq("id", 1).execute()
+    return True

@@ -15,7 +15,7 @@ from realtime_provider import (
 from scan_store import save_scan_results, get_scan_summary
 from scan_lock import scan_lock
 from backup_manager import backup_database
-from runtime_control import get_control, worker_heartbeat, complete_manual_scan
+from runtime_control import get_control, worker_heartbeat, complete_manual_scan, fail_manual_scan
 
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -637,6 +637,7 @@ def run_worker():
     last_continuous_scan = 0.0
     last_scan_iso = None
     last_daily_date = None
+    last_worker_error = None
 
     while True:
         loop_started = time.monotonic()
@@ -660,8 +661,19 @@ def run_worker():
 
             if do_scan:
                 logger.info("Bắt đầu quét: %s", reason)
-                worker_heartbeat(status="running", last_scan_at=last_scan_iso)
-                saved = run_scan()
+                worker_heartbeat(status="running", last_scan_at=last_scan_iso,
+                                 error=last_worker_error)
+                try:
+                    saved = run_scan()
+                except Exception as scan_exc:
+                    last_worker_error = str(scan_exc)[:1000]
+                    if manual_pending:
+                        try:
+                            fail_manual_scan(requested, last_worker_error)
+                        except Exception:
+                            logger.exception("Không thể đánh dấu yêu cầu quét thủ công thất bại.")
+                    raise
+                last_worker_error = None
                 last_scan_iso = datetime.now(VN_TZ).isoformat(timespec="seconds")
                 last_continuous_scan = time.monotonic()
                 if reason == "quét D1 cuối ngày":
@@ -670,19 +682,22 @@ def run_worker():
                 if manual_pending:
                     complete_manual_scan(requested)
                 worker_heartbeat(status="idle", last_scan_at=last_scan_iso,
-                                 symbols_monitored=MAX_SYMBOLS or None)
+                                 symbols_monitored=MAX_SYMBOLS or None,
+                                 error=last_worker_error)
                 logger.info("Quét hoàn tất; đã lưu %s dòng.", saved)
             else:
                 worker_heartbeat(status="idle", last_scan_at=last_scan_iso,
-                                 symbols_monitored=MAX_SYMBOLS or None)
+                                 symbols_monitored=MAX_SYMBOLS or None,
+                                 error=last_worker_error)
 
             if mode == "continuous" and not is_market_session(now) and should_run_daily_backup():
                 run_daily_backup()
 
         except Exception as exc:
+            last_worker_error = str(exc)[:1000]
             logger.exception("Worker gặp lỗi không dự kiến.")
             try:
-                worker_heartbeat(status="error", last_scan_at=last_scan_iso, error=exc)
+                worker_heartbeat(status="error", last_scan_at=last_scan_iso, error=last_worker_error)
             except Exception:
                 logger.exception("Không cập nhật được heartbeat.")
 
