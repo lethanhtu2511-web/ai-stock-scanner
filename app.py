@@ -14,6 +14,7 @@ from scan_store import (
 )
 from signal_evaluator import evaluate_signal_history
 from worker import run_scan, ScanAlreadyRunningError
+from runtime_control import get_control, request_manual_scan
 from portfolio_advisor import advise_position
 from portfolio import (
     add_transaction,
@@ -144,6 +145,65 @@ def auto_scan_due(now, latest_scan_at):
         )
 
     return False
+
+
+def get_worker_status_snapshot():
+    """Read the shared worker heartbeat without starting a scan."""
+    try:
+        control = get_control() or {}
+    except Exception as exc:
+        return {"online": False, "control": {}, "error": str(exc)[:300]}
+
+    heartbeat = parse_scan_time(control.get("heartbeat_at"))
+    age = (
+        max(0, (datetime.now(VN_TZ) - heartbeat).total_seconds())
+        if heartbeat else None
+    )
+    online = age is not None and age <= 75
+    requested = control.get("manual_scan_requested_at")
+    completed = control.get("manual_scan_completed_at")
+    pending = bool(requested and requested != completed)
+    return {
+        "online": online,
+        "age_seconds": age,
+        "status": control.get("worker_status", "unknown"),
+        "pending": pending,
+        "requested_at": requested,
+        "completed_at": completed,
+        "last_scan_at": control.get("last_scan_at"),
+        "last_error": control.get("last_error"),
+        "control": control,
+    }
+
+
+def handle_manual_scan_request():
+    """Queue to the independent worker when alive; otherwise run in this app."""
+    try:
+        worker = get_worker_status_snapshot()
+        if get_storage_backend() == "SUPABASE" and worker["online"]:
+            requested = request_manual_scan()
+            st.success("Đã gửi yêu cầu quét cho worker BOT 1.")
+            st.info(
+                "Worker chạy độc lập trên máy/worker đã kết nối Supabase. "
+                "Bạn có thể khóa màn hình hoặc rời trang; kết quả được đồng bộ lên Supabase."
+            )
+            st.caption(f"Mã thời điểm yêu cầu: {requested}")
+            st.rerun()
+            return
+
+        if get_storage_backend() == "SUPABASE":
+            st.warning(
+                "Worker chưa có heartbeat mới. Lượt quét sẽ chạy trong phiên Streamlit hiện tại; "
+                "để quét nền bền vững, cần khởi động worker đã cấu hình Supabase."
+            )
+        with st.spinner("Đang cập nhật dữ liệu và phân tích HOSE/HNX..."):
+            saved = run_scan()
+        st.success(f"Đã hoàn tất lượt quét, lưu {saved:,} dòng kết quả.")
+        st.rerun()
+    except ScanAlreadyRunningError:
+        st.info("Một lượt quét khác đang chạy. Vui lòng chờ lượt đó hoàn tất.")
+    except Exception as exc:
+        st.error(f"Quét thất bại hoặc chưa gửi được yêu cầu: {exc}")
 
 
 def current_strategy_rows(rows):
@@ -686,15 +746,7 @@ def show_dashboard():
     )
 
     if st.button("🔄 QUÉT NGAY", key="dashboard_manual_scan", type="primary", use_container_width=True):
-        try:
-            with st.spinner("Đang cập nhật dữ liệu và phân tích HOSE/HNX..."):
-                saved = run_scan()
-            st.success(f"Đã hoàn tất lượt quét, lưu {saved:,} dòng kết quả.")
-            st.rerun()
-        except ScanAlreadyRunningError:
-            st.info("Một lượt quét khác đang chạy. Vui lòng chờ lượt đó hoàn tất.")
-        except Exception as exc:
-            st.error(f"Quét thất bại: {exc}")
+        handle_manual_scan_request()
 
     auto_refresh_panel(show_details=False)
 
@@ -704,20 +756,12 @@ def show_scanner():
     st.title("🔎 QUÉT CỔ PHIẾU")
 
     st.info(
-        "Bot tự cập nhật mỗi 300 giây trong giờ giao dịch khi trang đang mở; "
-        "anh cũng có thể chủ động quét ngay. Bot không tự đặt lệnh."
+        "BOT 1 chỉ quét khi bạn bấm nút. Nếu worker có heartbeat và Supabase được cấu hình, "
+        "yêu cầu sẽ được gửi sang worker độc lập; bot không tự đặt lệnh."
     )
 
     if st.button("🔄 LẤY DỮ LIỆU MỚI & QUÉT LẠI", type="primary", use_container_width=True):
-        try:
-            with st.spinner("Đang cập nhật dữ liệu và phân tích HOSE/HNX..."):
-                saved = run_scan()
-            st.success(f"Đã hoàn tất lượt quét, lưu {saved:,} dòng kết quả.")
-            st.rerun()
-        except ScanAlreadyRunningError:
-            st.info("Một lượt quét khác đang chạy. Bot sẽ cập nhật kết quả khi lượt đó hoàn tất.")
-        except Exception as exc:
-            st.error(f"Quét thất bại: {exc}")
+        handle_manual_scan_request()
 
     auto_refresh_panel(show_details=True)
 
