@@ -1,7 +1,7 @@
 [server]
-# Expose Streamlit's experimental MCP/Agent API on the BOT 2-only deployment.
-# Deploy this branch as a separate Streamlit app with BOT_2.py as its entrypoint.
-enableAgentApi = true
+# Keep the public BOT 2 research app usable, but disable the unauthenticated
+# experimental Agent API until a trusted authenticated ChatGPT connector is ready.
+enableAgentApi = false
 agentMaxSessions = 4
 agentSessionTTL = 600
 agentWaitTimeout = 30
