@@ -444,6 +444,49 @@ def _strategy_signal(detail, risk_plan):
     return mapping.get(signal, "WAIT"), blockers
 
 
+def _qualifies_setup_recommendation(
+    adaptive,
+    early_signal,
+    market_regime,
+    risk_plan,
+    liquidity_blockers,
+    foreign,
+):
+    """D1 setup candidate; not an executable BUY and does not need realtime data."""
+    if market_regime not in ("BULLISH", "NEUTRAL"):
+        return False
+    if liquidity_blockers or not isinstance(risk_plan, dict):
+        return False
+    if _number(risk_plan.get("reward_risk")) < MIN_RR:
+        return False
+
+    foreign_ratio = foreign.get("foreign_net_ratio")
+    if foreign_ratio is not None and _number(foreign_ratio) <= -0.02:
+        return False
+
+    adaptive_ok = (
+        isinstance(adaptive, dict)
+        and adaptive.get("status") == "HIGH_CONVICTION_SETUP"
+        and not adaptive.get("hard_risks")
+    )
+
+    early_risks = [
+        str(item).lower()
+        for item in (early_signal.get("early_risks") or [])
+    ]
+    early_risk_veto = any(
+        phrase in item
+        for item in early_risks
+        for phrase in ("suy yếu rõ", "tăng nóng", "tăng nhanh")
+    )
+    early_ok = (
+        early_signal.get("early_signal") == "EARLY_BREAKOUT"
+        and _number(early_signal.get("early_score")) >= 70
+        and not early_risk_veto
+    )
+    return bool(adaptive_ok or early_ok)
+
+
 def _make_reason(signal, blockers, reasons, penalties):
     if signal == "BUY":
         return (
@@ -885,25 +928,13 @@ def analyze_stock(
                 "Khối ngoại bán ròng mạnh 5 phiên; chờ áp lực bán suy yếu"
             )
 
-        # Không xác nhận BUY nếu không có quote realtime hợp lệ.
+        # Tín hiệu BUY xác nhận vẫn bắt buộc có quote realtime hợp lệ.
         if signal == "BUY" and not has_realtime:
             signal = "WAIT"
-
             blockers.append(
                 "Chưa xác minh được giá realtime từ nguồn; "
-                "không xác nhận tín hiệu mua"
+                "không xác nhận lệnh mua ngay"
             )
-
-        blockers = list(
-            dict.fromkeys(blockers)
-        )
-
-        reason = _make_reason(
-            signal,
-            blockers,
-            reasons,
-            penalties,
-        )
 
         adaptive = adaptive_assessment(
             detail,
@@ -915,6 +946,31 @@ def analyze_stock(
             strategy=strategy,
         )
 
+        setup_candidate = _qualifies_setup_recommendation(
+            adaptive=adaptive,
+            early_signal=early_signal,
+            market_regime=analysis.get("market_regime", "UNKNOWN"),
+            risk_plan=risk_plan,
+            liquidity_blockers=liquidity_blockers,
+            foreign=foreign,
+        )
+
+        # D1 hoàn tất có thể tạo ỨNG VIÊN MUA cho phiên kế tiếp.
+        # Nhãn này không phải BUY xác nhận và không yêu cầu quote ngoài giờ.
+        if signal != "BUY" and setup_candidate:
+            signal = "SETUP"
+            blockers.append(
+                "Ứng viên mua theo D1; chờ kiểm tra giá/điểm vào ở phiên kế tiếp"
+            )
+
+        blockers = list(dict.fromkeys(blockers))
+        reason = (
+            "Ứng viên mua D1 đạt bộ lọc thanh khoản và RR; "
+            "chờ xác nhận điểm vào phiên kế tiếp"
+            if signal == "SETUP"
+            else _make_reason(signal, blockers, reasons, penalties)
+        )
+
         row = {
             "symbol": symbol,
             "strategy": strategy,
@@ -923,6 +979,11 @@ def analyze_stock(
                 strategy,
             ),
             "signal": signal,
+            "signal_basis": (
+                "ADAPTIVE_OR_EARLY_D1_SETUP" if signal == "SETUP"
+                else "BASELINE_CONFIRMED" if signal == "BUY"
+                else "BASELINE"
+            ),
             "score": max(0, min(100, score + foreign["foreign_score_adjustment"])),
             **foreign,
             "early_signal": early_signal.get("early_signal", "UNAVAILABLE"),
@@ -1033,7 +1094,7 @@ def analyze_stock(
 
         if (
             risk_plan is not None
-            and signal in ("BUY", "WAIT", "WATCH")
+            and signal in ("BUY", "SETUP", "WAIT", "WATCH")
         ):
             row["stop_loss"] = risk_plan["stop_loss"]
             row["target_price"] = risk_plan["target_price"]
@@ -1081,6 +1142,49 @@ def _cap_buy_recommendations(results, max_buy=3):
             row["blockers"] = list(dict.fromkeys(blockers))
             row["reason"] = "Không nằm trong nhóm khuyến nghị mua ưu tiên; tiếp tục theo dõi."
     return results
+
+def _cap_setup_recommendations(results, max_setup=3):
+    """Keep up to three distinct D1 setup candidates, excluding confirmed BUY tickers."""
+    confirmed_symbols = {
+        str(row.get("symbol") or "").strip().upper()
+        for row in results
+        if row.get("signal") == "BUY"
+    }
+    setups = [row for row in results if row.get("signal") == "SETUP"]
+    setups.sort(
+        key=lambda row: (
+            _number(row.get("score")),
+            _number(row.get("reward_risk")),
+            _number(row.get("early_score")),
+            _number(row.get("relative_strength")),
+            _number(row.get("avg_turnover_20d")),
+        ),
+        reverse=True,
+    )
+    selected = set()
+    for row in setups:
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if (
+            symbol
+            and symbol not in confirmed_symbols
+            and symbol not in selected
+            and len(selected) < max(0, int(max_setup))
+        ):
+            selected.add(symbol)
+            row["recommendation_rank"] = len(selected)
+        else:
+            row["signal"] = "WAIT"
+            row["recommendation_rank"] = None
+            blockers = list(row.get("blockers") or [])
+            blockers.append(
+                "Ngoài top ứng viên mua D1 ưu tiên hoặc đã có khuyến nghị tốt hơn cho cùng mã"
+            )
+            row["blockers"] = list(dict.fromkeys(blockers))
+            row["reason"] = (
+                "Tiếp tục theo dõi; không nằm trong nhóm ứng viên mua D1 ưu tiên."
+            )
+    return results
+
 
 # =====================================================
 # SCAN MARKET
@@ -1200,7 +1304,8 @@ def scan_market(
 
     priority = {
         "BUY": 5,
-        "WAIT": 4,
+        "SETUP": 4,
+        "WAIT": 3,
         "WATCH": 3,
         "SKIP": 2,
         "FILTERED": 1,
@@ -1208,7 +1313,10 @@ def scan_market(
 
     # Quality-first: retain at most three fully confirmed BUY recommendations.
     _cap_buy_recommendations(results, max_buy=3)
+    _cap_setup_recommendations(results, max_setup=3)
 
+    priority["SETUP"] = 4
+    priority["BUY"] = 5
     results.sort(
         key=lambda item: (
             priority.get(item.get("signal"), 0),
