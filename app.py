@@ -49,6 +49,7 @@ init_scan_db(DB_PATH)
 
 SIGNAL_NAMES = {
     "BUY": "MUA XÁC NHẬN",
+    "SETUP": "ỨNG VIÊN MUA · CHỜ ĐIỂM VÀO",
     "WAIT": "CHỜ XÁC NHẬN",
     "WATCH": "THEO DÕI",
     "SKIP": "BỎ QUA",
@@ -328,12 +329,13 @@ def show_strategy_metrics(df):
         subset = df[df["strategy"] == strategy]
 
         buys = int((subset["signal"] == "BUY").sum())
+        setups = int((subset["signal"] == "SETUP").sum())
         waits = int((subset["signal"] == "WAIT").sum())
         watches = int((subset["signal"] == "WATCH").sum())
 
         cols[index].metric(
             STRATEGY_NAMES[strategy],
-            f"{buys} MUA",
+            f"{buys} MUA · {setups} ỨNG VIÊN",
         )
 
         cols[index].caption(
@@ -681,10 +683,10 @@ def auto_refresh_panel(show_details=True):
 
     signal_counts = df["signal"].value_counts()
 
-    cols = st.columns(5)
+    cols = st.columns(6)
 
     for idx, signal in enumerate(
-        ["BUY", "WAIT", "WATCH", "SKIP", "FILTERED"]
+        ["BUY", "SETUP", "WAIT", "WATCH", "SKIP", "FILTERED"]
     ):
 
         cols[idx].metric(
@@ -697,13 +699,13 @@ def auto_refresh_panel(show_details=True):
     st.subheader("Cơ hội ưu tiên")
 
     candidates = df[
-        df["signal"].isin(["BUY", "WAIT"])
+        df["signal"].isin(["BUY", "SETUP", "WAIT"])
     ].copy()
 
     if not candidates.empty:
 
         candidates["_rank"] = candidates["signal"].map(
-            {"BUY": 0, "WAIT": 1}
+            {"BUY": 0, "SETUP": 1, "WAIT": 2}
         )
 
         candidates["_rr"] = pd.to_numeric(
@@ -749,8 +751,8 @@ def auto_refresh_panel(show_details=True):
 
     else:
         st.info(
-            "Hiện chưa có mã đủ điều kiện MUA hoặc CHỜ. "
-            "Bot không cố tạo tín hiệu khi thị trường chưa phù hợp."
+            "Hiện chưa có MUA xác nhận hoặc ứng viên mua đạt chuẩn. "
+            "Bot không hạ bộ lọc rủi ro để tạo tín hiệu giả."
         )
 
     if show_details:
@@ -867,6 +869,7 @@ def show_history():
         [
             "Tất cả",
             "MUA",
+            "ỨNG VIÊN MUA",
             "CHỜ",
             "THEO DÕI",
             "BỎ QUA",
@@ -876,6 +879,7 @@ def show_history():
 
     mapping = {
         "MUA": "BUY",
+        "ỨNG VIÊN MUA": "SETUP",
         "CHỜ": "WAIT",
         "THEO DÕI": "WATCH",
         "BỎ QUA": "SKIP",
@@ -922,7 +926,7 @@ def show_portfolio():
     # Lấy một dòng có dữ liệu giá tốt nhất cho mỗi mã.
     market_by_symbol = {}
     strategy_rows_by_symbol = {}
-    signal_rank = {"BUY": 0, "WAIT": 1, "WATCH": 2, "SKIP": 3, "FILTERED": 4}
+    signal_rank = {"BUY": 0, "SETUP": 1, "WAIT": 2, "WATCH": 3, "SKIP": 4, "FILTERED": 5}
     price_rank = {
         "REALTIME": 0,
         "LAST_SESSION": 1,
