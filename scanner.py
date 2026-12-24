@@ -451,8 +451,14 @@ def _qualifies_setup_recommendation(
     risk_plan,
     liquidity_blockers,
     foreign,
+    live_change_pct=None,
 ):
     """D1 setup candidate; not an executable BUY and does not need realtime data."""
+    if live_change_pct is not None and (
+        _number(live_change_pct) <= -1.5
+        or _number(live_change_pct) >= 4.0
+    ):
+        return False
     if market_regime not in ("BULLISH", "NEUTRAL"):
         return False
     if liquidity_blockers or not isinstance(risk_plan, dict):
@@ -953,6 +959,7 @@ def analyze_stock(
             risk_plan=risk_plan,
             liquidity_blockers=liquidity_blockers,
             foreign=foreign,
+            live_change_pct=live_change_pct,
         )
 
         # D1 hoàn tất có thể tạo ỨNG VIÊN MUA cho phiên kế tiếp.
