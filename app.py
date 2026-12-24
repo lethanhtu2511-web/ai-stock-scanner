@@ -350,6 +350,13 @@ def show_strategy_metrics(df):
 def show_signal_detail(row):
     st.subheader(f"Phân tích {row.get('symbol', '')}")
 
+    if row.get("signal") == "SETUP":
+        st.info(
+            "ỨNG VIÊN MUA D1: đây là danh sách chuẩn bị cho phiên kế tiếp, "
+            "không phải lệnh mua ngay. Chỉ cân nhắc khi giá mở cửa không tăng "
+            "vượt vùng cho phép và điểm vào vẫn giữ RR tối thiểu 2:1."
+        )
+
     adaptive = row.get("adaptive_research")
     if isinstance(adaptive, dict):
         st.markdown("**Đánh giá Adaptive (thử nghiệm, không phải tín hiệu mua)**")
