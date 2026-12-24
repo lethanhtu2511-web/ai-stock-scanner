@@ -52,6 +52,19 @@ class D1SetupRecommendationTests(unittest.TestCase):
             args = {**base, **overrides}
             self.assertFalse(_qualifies_setup_recommendation(**args))
 
+    def test_live_price_weakness_or_chase_vetoes_setup(self):
+        base = dict(
+            adaptive={"status": "HIGH_CONVICTION_SETUP", "hard_risks": []},
+            early_signal={"early_signal": "NONE", "early_score": 0, "early_risks": []},
+            market_regime="BULLISH",
+            risk_plan={"reward_risk": 2.2},
+            liquidity_blockers=[],
+            foreign={"foreign_net_ratio": 0.0},
+        )
+        self.assertFalse(_qualifies_setup_recommendation(**base, live_change_pct=-1.5))
+        self.assertFalse(_qualifies_setup_recommendation(**base, live_change_pct=4.0))
+        self.assertTrue(_qualifies_setup_recommendation(**base, live_change_pct=1.0))
+
     def test_only_three_distinct_setup_symbols_are_retained(self):
         rows = [
             {"symbol": f"T{i}", "signal": "SETUP", "score": 90-i, "reward_risk": 2.2}
